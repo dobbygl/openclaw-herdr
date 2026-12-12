@@ -432,12 +432,14 @@ describe("allowSend through both surfaces", () => {
     expect([...tools.keys()].sort()).toEqual([
       "herdr_list",
       "herdr_read",
+      "herdr_rename",
       "herdr_send",
       "herdr_start",
       "herdr_status",
       "herdr_watch",
     ]);
     const list = await runTool(tools, "herdr_list", {});
+    expect(await runTool(tools, "herdr_rename", { target: "w1:p1@buildbox", name: "reviewer" })).toContain("read-only");
     expect(list).toContain(" w1:p1@buildbox ");
     expect(list).toContain(" w1:p1@lab ");
     expect(await runTool(tools, "herdr_status", { target: "w1:p1@lab" })).toContain("**builder@lab** codex · w1:p1@lab");

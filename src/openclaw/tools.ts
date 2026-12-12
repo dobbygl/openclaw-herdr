@@ -29,6 +29,16 @@ const TargetParam = Type.String({
 export function registerHerdrTools(api: HostApi, runtime: HerdrRuntime): void {
   const tools: Array<(ctx: HostToolContext) => HostTool> = [
     () => ({
+      name: "herdr_rename",
+      label: "Herdr: rename agent",
+      description: "Rename a live agent without restarting it. Also synchronizes its visible tab header by default (refuses shared tabs); syncTab=false explicitly changes only the agent name. Verifies pane, terminal and requested header. Remote machines require remote.allowSend.",
+      parameters: Type.Object({ target: TargetParam, name: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$" }), syncTab: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+      execute: (_id, params) => {
+        const p = params as { target: string; name: string; syncTab?: boolean };
+        return guarded(runtime, () => runtime.renameAgent(p.target, p.name, p.syncTab ?? true));
+      },
+    }),
+    () => ({
       name: "herdr_list",
       label: "Herdr: list agents",
       description:

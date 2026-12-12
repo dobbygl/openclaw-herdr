@@ -27,7 +27,9 @@ It replaces screen scraping with Herdr's own agent lifecycle API, so it does not
 - **Get woken up** — one event subscription per watched pane; you receive a message when the agent goes idle, finishes, blocks on a question, or exits. No polling.
 - **Never guess** — targets must resolve to exactly one live agent. Ambiguity and Herdr's `unknown` state are reported, not papered over.
 - **Blocked-aware** — if the agent is waiting at an approval or question, the plugin shows you the prompt instead of typing over it.
-- **Agent tools too** — `herdr_list`, `herdr_send`, `herdr_read`, `herdr_watch` and `herdr_status` let the OpenClaw agent orchestrate panes on its own.
+- **Agent tools too** — `herdr_list`, `herdr_send`, `herdr_read`, `herdr_watch`, `herdr_status` and `herdr_rename` let the OpenClaw agent orchestrate panes on its own.
+
+`herdr_rename` takes `target` and `name`. It changes the live agent's name without restarting it, verifies the same pane and terminal afterwards, and respects `remote.allowSend`. This is the name shown first by `herdr_list`; the visible tab header is synchronized too by default. Shared or unknown tabs are refused before mutation; set `syncTab=false` explicitly for an agent-only rename. Both the agent name and the header are read back before reporting success. Names must match `[a-z][a-z0-9_-]{0,31}` and must not collide with another agent name or tab label. If verification fails, inspect the pane before retrying. Renaming a mailbox identity does not rename Herdr automatically: the coordinator must call this tool and record the verified mapping. A gateway already running the old plugin needs its normal plugin reload before the new tool appears.
 - **Survives restarts** — watches live in a small JSON file and are re-subscribed when the Gateway comes back.
 - **Zero runtime dependencies** beyond `typebox`; talks to the local Herdr over its Unix socket, and to remote Herdr machines over SSH stdio (see [Remote machines](#remote-machines)).
 

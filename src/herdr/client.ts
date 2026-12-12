@@ -316,6 +316,14 @@ export class HerdrClient {
     return result as unknown as PingResult;
   }
 
+  async renameAgent(target: string, name: string): Promise<unknown> {
+    return this.request("agent.rename", { target, name });
+  }
+
+  async renameTab(tabId: string, label: string): Promise<unknown> {
+    return this.request("tab.rename", { tab_id: tabId, label });
+  }
+
   /** Malformed rows are dropped rather than faked: a pane we cannot address is not a target. */
   async listAgents(): Promise<AgentInfo[]> {
     const result = await this.request<unknown>("agent.list");

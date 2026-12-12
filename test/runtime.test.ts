@@ -91,6 +91,79 @@ afterEach(async () => {
 });
 
 describe("HerdrRuntime commands", () => {
+  it("synchronizes a single-pane header and refuses a shared tab before writing", async () => {
+    let current = { ...agents[0]!, name: "reviewer" };
+    let tab = { tab_id: current.tab_id, workspace_id: current.workspace_id, label: "old-header", pane_count: 1 };
+    let writes = 0;
+    const client = fakeClient({
+      listAgents: async () => [current],
+      listTabs: async () => [tab],
+      getAgent: async () => current,
+      renameAgent: async (_target: string, name: string) => { writes++; current = { ...current, name }; },
+      renameTab: async (_id: string, label: string) => { writes++; tab = { ...tab, label }; },
+    });
+    const { runtime } = await makeRuntime(client);
+    expect(await runtime.renameAgent(current.pane_id, "reviewer", true)).toContain("tab header synchronized");
+    expect(tab.label).toBe("reviewer");
+    expect(writes).toBe(1);
+    tab = { ...tab, pane_count: 2 };
+    await expect(runtime.renameAgent(current.pane_id, "builder", true)).rejects.toThrow("shared or unknown");
+    expect(writes).toBe(1);
+  });
+
+  it("does not claim a header was synchronized when the server leaves it unchanged", async () => {
+    const current = { ...agents[0]!, name: "reviewer" };
+    const client = fakeClient({
+      listAgents: async () => [current],
+      listTabs: async () => [{ tab_id: current.tab_id, workspace_id: current.workspace_id, label: "old-header", pane_count: 1 }],
+      getAgent: async () => current,
+      renameTab: async () => {},
+    });
+    const { runtime } = await makeRuntime(client);
+    await expect(runtime.renameAgent(current.pane_id, "reviewer", true)).rejects.toThrow("tab rename not verified");
+  });
+
+  it("renames and verifies a live occupant without prompting, and is idempotent", async () => {
+    let current = { ...agents[0]! };
+    let writes = 0;
+    const client = fakeClient({
+      listAgents: async () => [current],
+      getAgent: async () => current,
+      renameAgent: async (_target: string, name: string) => { writes++; current = { ...current, name }; },
+    });
+    const { runtime } = await makeRuntime(client);
+    expect(await runtime.renameAgent("w6:p1", "reviewer")).toContain("verified");
+    expect(await runtime.renameAgent("w6:p1", "reviewer")).toContain("verified");
+    expect(writes).toBe(1);
+    expect(client.prompts).toEqual([]);
+  });
+
+  it("rejects conflicting labels and invalid names before mutating", async () => {
+    let writes = 0;
+    const client = fakeClient({
+      listAgents: async () => [agents[0]!, { ...agents[0]!, pane_id: "w6:p2", name: "reviewer" }],
+      renameAgent: async () => { writes++; },
+    });
+    const { runtime } = await makeRuntime(client);
+    await expect(runtime.renameAgent("w6:p1", "reviewer")).rejects.toThrow("already in use");
+    await expect(runtime.renameAgent("w6:p1", "bad name")).rejects.toThrow("Invalid");
+    expect(writes).toBe(0);
+  });
+
+  it("refuses a replaced occupant and does not claim an unverified rename", async () => {
+    let writes = 0;
+    const client = fakeClient({
+      getAgent: async () => ({ ...agents[0]!, terminal_id: "replacement" }),
+      renameAgent: async () => { writes++; },
+    });
+    const { runtime } = await makeRuntime(client);
+    await expect(runtime.renameAgent("w6:p1", "reviewer")).rejects.toThrow("occupant changed");
+    expect(writes).toBe(0);
+    client.getAgent = async () => agents[0]!;
+    await expect(runtime.renameAgent("w6:p1", "reviewer")).rejects.toThrow("not verified");
+    expect(writes).toBe(1);
+  });
+
   it("lists agents", async () => {
     const { runtime } = await makeRuntime();
     const out = await runtime.handleCommand("list", {});

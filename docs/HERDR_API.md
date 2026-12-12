@@ -17,6 +17,8 @@ Verified live on 2026-09-20 against `~/.config/herdr/herdr.sock`.
 | `agent.list` | – | `agents[]` with `pane_id`, `terminal_id`, `agent`, `agent_status`, `name`, `state_change_seq`, `cwd`, `foreground_cwd`, `terminal_title_stripped`. |
 | `tab.list` | `workspace_id?` | `tabs[]` with `tab_id`, `workspace_id`, `number`, `label`, `pane_count`. An unlabelled tab reports its number as `label`. The only source of operator-assigned tab labels: `agent.list` and `pane.list` do not carry them. A server without the method answers `invalid_request` with ``unknown variant `tab.list` ``. |
 | `agent.get` | `target` | Same shape for one agent. Target = pane id or live agent name. |
+| `tab.rename` | `tab_id, label` | Sets the visible tab header. The plugin requires a single-pane tab and verifies the resulting label via `tab.list`. |
+| `agent.rename` | `target, name` | Changes the live occupant's name; keeps pane/terminal. Parameters confirmed against the bundled API schema. The plugin verifies with `agent.get`. The rename tool synchronizes the header with `tab.rename` by default, refusing tabs with more than one pane. |
 | `agent.read` | `target, source, lines, format, strip_ansi` | `read.text`. Sources: `visible`, `recent`, `recent_unwrapped`, `detection`. |
 | `agent.explain` | `target` | Which detection rule produced the state, with evidence. Great for diagnostics. |
 | `agent.prompt` | `target, text, wait?{until[],timeout_ms}` | Submits text + Enter honouring bracketed paste. Returns `agent_blocked` before sending if the agent is at a prompt. With `wait`, `agent_prompt_stalled` if no `working`/`blocked` appears within 5 s. |

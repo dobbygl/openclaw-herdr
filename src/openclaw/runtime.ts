@@ -178,6 +178,50 @@ export class HerdrRuntime {
     );
   }
 
+  /** Optionally synchronize the visible header, only on a single-pane tab. */
+  async renameAgent(target: string, name: string, syncTab = false): Promise<string> {
+    if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) {
+      throw new Error("Invalid Herdr name: use [a-z][a-z0-9_-]{0,31}");
+    }
+    const located = await this.#locate(target);
+    if (!located.ok) return located.message;
+    const { agent, client, server, ref } = located.target;
+    const refusal = this.#refuseSend(server, ref);
+    if (refusal) return refusal;
+    if (syncTab) {
+      const tab = (await client.listTabs()).find((t) => t.tab_id === agent.tab_id);
+      if (!tab || tab.pane_count !== 1) throw new Error(`Cannot rename shared or unknown tab: ${agent.tab_id}`);
+    }
+    const agents = await listLabelledAgents(client);
+    if (agents.some((a) => a.pane_id !== agent.pane_id &&
+      (a.name?.toLowerCase() === name.toLowerCase() || a.tab_label?.toLowerCase() === name.toLowerCase()))) {
+      throw new Error(`Herdr name already in use: ${name}`);
+    }
+    // Recheck the occupant before changing a name on a long-lived pane.
+    const before = await client.getAgent(agent.pane_id);
+    if (before.terminal_id !== agent.terminal_id || before.agent !== agent.agent) {
+      throw new Error(`Herdr occupant changed: ${ref}`);
+    }
+    if (before.name !== name) await client.renameAgent(agent.pane_id, name);
+    const after = await client.getAgent(agent.pane_id);
+    if (after.pane_id !== agent.pane_id || after.terminal_id !== agent.terminal_id || after.name !== name) {
+      throw new Error(`Herdr rename not verified: ${ref}; inspect before retrying`);
+    }
+    if (syncTab) {
+      const tab = (await client.listTabs()).find((t) => t.tab_id === agent.tab_id);
+      if (!tab || tab.pane_count !== 1 || after.tab_id !== agent.tab_id) {
+        throw new Error(`Herdr tab changed; agent renamed but header not changed: ${ref}`);
+      }
+      if (tab.label !== name) await client.renameTab(tab.tab_id, name);
+      const verified = (await client.listTabs()).find((t) => t.tab_id === tab.tab_id);
+      if (verified?.label !== name || verified.pane_count !== 1) {
+        throw new Error(`Herdr tab rename not verified: ${ref}; inspect before retrying`);
+      }
+      return `${ref}: ${name} (verified; same pane and terminal; tab header synchronized)`;
+    }
+    return `${ref}: ${name} (verified; same pane and terminal)`;
+  }
+
   async read(target: string, lines: number | undefined): Promise<string> {
     const located = await this.#locate(target);
     if (!located.ok) return located.message;
