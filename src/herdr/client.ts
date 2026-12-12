@@ -489,6 +489,15 @@ export class HerdrClient {
     );
   }
 
+  /**
+   * Logical key presses (`1`, `enter`, `esc`, `ctrl+c`). Herdr validates every
+   * key before writing, so an unsupported one fails with `invalid_key` and
+   * nothing is typed. Unlike `prompt`, it works while the agent is blocked.
+   */
+  async sendKeys(target: string, keys: string[]): Promise<void> {
+    await this.request("agent.send_keys", { target, keys });
+  }
+
   /** Server-owned wait; same budget rule as `prompt` with `wait`. */
   waitFor(
     target: string,

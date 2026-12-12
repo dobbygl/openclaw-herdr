@@ -185,8 +185,8 @@ export function formatNotification(
   const block = tail && status !== "occupant_changed" ? trimTail(m, tail, 20) : "";
   if (block) parts.push("", block);
   if (status === "blocked") {
-    // Sends are refused while the agent is blocked, so do not promise a reply from chat.
-    parts.push("", m.blockedAnswerHint, m.blockedReadHint(ref));
+    // Prose is refused while the agent is blocked; a key sequence answers the prompt.
+    parts.push("", m.blockedAnswerHint(ref), m.blockedReadHint(ref));
   }
   return parts.join("\n");
 }

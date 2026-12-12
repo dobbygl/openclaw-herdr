@@ -178,6 +178,82 @@ describe("HerdrRuntime commands", () => {
     expect(out).toContain("waiting for input");
   });
 
+  it("answers a blocked prompt with keys, rechecking the occupant first", async () => {
+    let current: AgentInfo = { ...agents[0]!, agent_status: "blocked" };
+    const pressed: Array<{ target: string; keys: string[] }> = [];
+    const blocked = fakeClient({
+      listAgents: async () => [current],
+      getAgent: async () => current,
+      readAgent: async () => ({ text: "Do you trust the files in this folder?\n❯ 1. Yes, proceed\n" }),
+      sendKeys: async (target: string, keys: string[]) => {
+        pressed.push({ target, keys });
+        current = { ...current, agent_status: "idle", state_change_seq: 6 };
+      },
+    });
+    const { runtime, client } = await makeRuntime(blocked);
+    const prose = await runtime.handleCommand("w6:p1: continue", { sessionKey: "s" });
+    expect(prose).toContain("Do you trust the files");
+    expect(prose).toContain("/herdr w6:p1: down enter");
+    expect(pressed).toEqual([]);
+    const out = await runtime.handleCommand("w6:p1: 1", { sessionKey: "s" });
+    expect(out).toContain("Pressed 1 on **w6:p1**");
+    expect(pressed).toEqual([{ target: "w6:p1", keys: ["1"] }]);
+    expect(client.prompts).toEqual([]);
+    // Answered and idle again: ready, with no watch left to expire later.
+    expect(out).toContain("ready for a prompt");
+    expect(await runtime.handleCommand("status w6:p1", {})).not.toContain("watching");
+  });
+
+  it("shows the prompt again instead of watching when the agent is still blocked", async () => {
+    let screen = "❯ No, exit\n  Yes, I trust this folder\n";
+    const current: AgentInfo = { ...agents[0]!, agent_status: "blocked" };
+    const blocked = fakeClient({
+      listAgents: async () => [current],
+      getAgent: async () => current,
+      readAgent: async () => ({ text: screen }),
+      sendKeys: async () => {
+        screen = "  No, exit\n❯ Yes, I trust this folder\n";
+      },
+    });
+    const { runtime, notified } = await makeRuntime(blocked);
+    runtime.answerSettleMs = 0;
+    const out = await runtime.handleCommand("w6:p1: down", { sessionKey: "s" });
+    expect(out).toContain("Pressed down on **w6:p1**");
+    expect(out).toContain("still waiting");
+    expect(out).toContain("❯ Yes, I trust this folder");
+    expect(notified).toEqual([]);
+  });
+
+  it("presses nothing when the pane changed hands or left the prompt", async () => {
+    const pressed: string[][] = [];
+    const listed: AgentInfo = { ...agents[0]!, agent_status: "blocked" };
+    const blocked = fakeClient({
+      listAgents: async () => [listed],
+      getAgent: async () => ({ ...listed, terminal_id: "term_other" }),
+      sendKeys: async (_t: string, keys: string[]) => void pressed.push(keys),
+    });
+    const { runtime } = await makeRuntime(blocked);
+    expect(await runtime.handleCommand("w6:p1: enter", { sessionKey: "s" })).toContain("changed before I could answer");
+    blocked.getAgent = async () => ({ ...listed, agent_status: "working" });
+    expect(await runtime.handleCommand("w6:p1: enter", { sessionKey: "s" })).toContain("changed before I could answer");
+    expect(pressed).toEqual([]);
+  });
+
+  it("reports a key Herdr refuses as nothing sent", async () => {
+    const current: AgentInfo = { ...agents[0]!, agent_status: "blocked" };
+    const blocked = fakeClient({
+      listAgents: async () => [current],
+      getAgent: async () => current,
+      sendKeys: async () => {
+        throw new HerdrRequestError({ code: "invalid_key", message: "unsupported key space" });
+      },
+    });
+    const { runtime } = await makeRuntime(blocked);
+    const out = await runtime.handleCommand("w6:p1: space", { sessionKey: "s" });
+    expect(out).toContain("Nothing was sent to w6:p1");
+    expect(out).toContain("invalid_key");
+  });
+
   it("scopes unwatch to the calling session", async () => {
     const { runtime } = await makeRuntime();
     expect(await runtime.handleCommand("watch w6:p1", { sessionKey: "s1" })).toContain("Watching w6:p1");

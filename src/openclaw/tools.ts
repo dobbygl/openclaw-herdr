@@ -40,11 +40,13 @@ export function registerHerdrTools(api: HostApi, runtime: HerdrRuntime): void {
       name: "herdr_send",
       label: "Herdr: send prompt",
       description:
-        "Send a prompt to one coding agent running in Herdr and watch it. Returns immediately; a '[Herdr watch event]' arrives when the agent finishes or needs input. Refuses if the agent is blocked at a prompt, or if the target machine is not in the plugin's remote.allowSend list.",
+        "Send a prompt to one coding agent running in Herdr and watch it. Returns immediately; a '[Herdr watch event]' arrives when the agent finishes or needs input. If the agent is blocked at an approval, trust or question prompt, prose is refused and the prompt is shown instead; answer it by sending only the keys to press (e.g. '1', 'enter', 'esc', 'y', 'down enter'), and only after showing the prompt to the user and getting their choice. Refuses if the target machine is not in the plugin's remote.allowSend list.",
       parameters: Type.Object(
         {
           target: Type.Optional(TargetParam),
-          text: Type.String({ description: "The prompt to submit, verbatim." }),
+          text: Type.String({
+            description: "The prompt to submit, verbatim. For a blocked agent: the keys to press, space-separated.",
+          }),
           watch: Type.Optional(Type.Boolean({ description: "Notify when done. Default true." })),
         },
         { additionalProperties: false },
