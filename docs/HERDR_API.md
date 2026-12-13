@@ -20,6 +20,7 @@ Verified live on 2026-09-20 against `~/.config/herdr/herdr.sock`.
 | `agent.read` | `target, source, lines, format, strip_ansi` | `read.text`. Sources: `visible`, `recent`, `recent_unwrapped`, `detection`. |
 | `agent.explain` | `target` | Which detection rule produced the state, with evidence. Great for diagnostics. |
 | `agent.prompt` | `target, text, wait?{until[],timeout_ms}` | Submits text + Enter honouring bracketed paste. Returns `agent_blocked` before sending if the agent is at a prompt. With `wait`, `agent_prompt_stalled` if no `working`/`blocked` appears within 5 s. |
+| `agent.send_keys` | `target, keys[]` | Logical key presses (`1`, `enter`, `esc`, `down`, `ctrl+c`). Works while the agent is `blocked`, unlike `agent.prompt`. Herdr validates every key before writing any byte: an unsupported name fails with `invalid_key` and nothing is typed. Used to answer approval, question and trust UIs. |
 | `agent.wait` | `target, until[], timeout_ms?` | Server-owned, event-driven; pins the pane occupant. Tracks state, not turns. |
 | `events.subscribe` | `subscriptions[]` | `pane.agent_status_changed` requires `pane_id` (optional `agent_status` filter). `pane.exited`, `pane.closed`, `pane.agent_detected` take no filter. |
 
@@ -31,7 +32,7 @@ Detection rules live in `~/.local/state/herdr/agent-detection/remote/<agent>.tom
 
 ## Not used yet
 
-`pane.send_input` / `agent.send_keys` (answering menus), `agent.start`, `pane.split`, `workspace.create`, `pane.report_agent` (external lifecycle reporting), `pane.output_matched` subscriptions.
+`pane.send_input`, `agent.start`, `pane.split`, `workspace.create`, `pane.report_agent` (external lifecycle reporting), `pane.output_matched` subscriptions.
 
 ## Remote machines
 

@@ -297,15 +297,14 @@ describe("formatNotification", () => {
   it("tells the truth about answering a blocked prompt", () => {
     const out = formatNotification(EN, watch(), "blocked", "Do you want to proceed?\n");
     expect(out).toContain("needs your input");
-    expect(out).toContain("Answer it in the terminal (Herdr or Collie)");
+    expect(out).toContain("/herdr w6:p1: down enter");
     expect(out).toContain("/herdr read w6:p1");
-    expect(out).toContain("not implemented yet");
-    // It must not promise a send that the runtime refuses while blocked.
+    // Prose is refused while blocked, so it must not invite a free-text reply.
     expect(out).not.toMatch(/\/herdr <pane>: <text>/u);
     expect(out).not.toMatch(/send a reply/u);
   });
   it("adds the advice only when blocked", () => {
-    expect(formatNotification(EN, watch(), "done", "all green\n")).not.toContain("Answer it in the terminal");
+    expect(formatNotification(EN, watch(), "done", "all green\n")).not.toContain("Answer with the keys");
   });
   it("bounds the pane tail it embeds", () => {
     const huge = Array.from({ length: 200 }, (_, i) => `${i} ` + "x".repeat(300)).join("\n");

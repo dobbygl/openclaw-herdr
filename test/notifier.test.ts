@@ -173,3 +173,72 @@ describe("OpenClawNotifier", () => {
     expect(host.runs).toHaveLength(0);
   });
 });
+
+describe("OpenClawNotifier on OpenClaw 2026.12+ (session events)", () => {
+  type Call = { text: string; options: { agentId: string; sessionKey: string; contextKey?: string } };
+  function sessionHost(accepted: { ok: true } | { ok: false; error: string }, settled = { status: "completed" }) {
+    const calls: Call[] = [];
+    const injections: unknown[] = [];
+    const logs: string[] = [];
+    const api = {
+      logger: { info: (m: string) => logs.push(`info: ${m}`), warn: (m: string) => logs.push(`warn: ${m}`) },
+      registerCommand: () => {},
+      registerTool: () => {},
+      registerService: () => {},
+      session: {
+        workflow: {
+          enqueueNextTurnInjection: async (injection: unknown) => {
+            injections.push(injection);
+            return { enqueued: true, id: "inj", sessionKey: "x" };
+          },
+        },
+      },
+      runtime: {
+        system: {
+          enqueueSessionEvent: (text: string, options: Call["options"]) => {
+            calls.push({ text, options });
+            return {
+              id: `evt-${calls.length}`,
+              cancel: () => false,
+              accepted: Promise.resolve(accepted),
+              settled: Promise.resolve(settled),
+            };
+          },
+        },
+      },
+    } as unknown as HostApi;
+    return { api, calls, injections, logs };
+  }
+
+  it("wakes the session with one event carrying the text, keyed like before", async () => {
+    const host = sessionHost({ ok: true });
+    await new OpenClawNotifier(host.api).notify({ ...watch, notificationSeq: 2 } as WatchRecord, "blocked", "needs input");
+    expect(host.calls).toHaveLength(1);
+    expect(host.calls[0]?.text).toContain("[Herdr watch event]");
+    expect(host.calls[0]?.text).toContain("needs input");
+    expect(host.calls[0]?.options).toEqual({ agentId: "main", sessionKey: "agent:main:telegram:1", contextKey: "herdr:w-1:blocked:2" });
+    // The event carries the text; a second copy as injected context would duplicate it.
+    expect(host.injections).toEqual([]);
+  });
+
+  it("derives the agent id from the session key when the watch has none", async () => {
+    const host = sessionHost({ ok: true });
+    const { agentId: _omit, ...bare } = watch;
+    await new OpenClawNotifier(host.api).notify(bare as WatchRecord, "idle", "done");
+    expect(host.calls[0]?.options.agentId).toBe("main");
+  });
+
+  it("throws so the watcher retries when admission is refused", async () => {
+    const host = sessionHost({ ok: false, error: "session busy" });
+    await expect(new OpenClawNotifier(host.api).notify(watch, "idle", "x")).rejects.toThrow(/not accepted: session busy/u);
+  });
+
+  it("refuses a session key it cannot route", async () => {
+    const host = sessionHost({ ok: true });
+    const { agentId: _omit, ...bare } = watch;
+    await expect(
+      new OpenClawNotifier(host.api).notify({ ...bare, sessionKey: "global" } as WatchRecord, "idle", "x"),
+    ).rejects.toThrow(/no agent id/u);
+    expect(host.calls).toEqual([]);
+  });
+});

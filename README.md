@@ -26,14 +26,14 @@ It replaces screen scraping with Herdr's own agent lifecycle API, so it does not
 - **Send from chat** — `/herdr w6:p1: run the tests` submits a prompt to one pane, respecting bracketed paste.
 - **Get woken up** — one event subscription per watched pane; you receive a message when the agent goes idle, finishes, blocks on a question, or exits. No polling.
 - **Never guess** — targets must resolve to exactly one live agent. Ambiguity and Herdr's `unknown` state are reported, not papered over.
-- **Blocked-aware** — if the agent is waiting at an approval or question, the plugin shows you the prompt instead of typing over it.
+- **Blocked-aware** — if the agent is waiting at an approval, a trust dialog or a question, the plugin shows you the prompt instead of typing over it, and you answer it with key presses from chat (see [Answering a blocked agent](#answering-a-blocked-agent)).
 - **Agent tools too** — `herdr_list`, `herdr_send`, `herdr_read`, `herdr_watch` and `herdr_status` let the OpenClaw agent orchestrate panes on its own.
 - **Survives restarts** — watches live in a small JSON file and are re-subscribed when the Gateway comes back.
 - **Zero runtime dependencies** beyond `typebox`; talks to the local Herdr over its Unix socket, and to remote Herdr machines over SSH stdio (see [Remote machines](#remote-machines)).
 
 ## Installation
 
-Requirements: OpenClaw `2026.9.2+`, Herdr `0.9.x` running locally (`herdr status server`), Node.js `24.16+` (required by OpenClaw itself), and a coding agent started inside a Herdr pane.
+Requirements: OpenClaw `2026.9.2+` (tested against `2026.12.10`), Herdr `0.9.x` running locally (`herdr status server`), Node.js `24.16+` (required by OpenClaw itself), and a coding agent started inside a Herdr pane.
 
 ```bash
 git clone https://github.com/dobbygl/openclaw-herdr.git
@@ -102,6 +102,21 @@ Pane output is compacted for phones before it reaches the chat: trailing whitesp
 > [!TIP]
 > Agents started with `claude` or `codex --yolo` in bypass mode will run whatever you send. Keep the `/herdr` command restricted to authorized senders (the default) and prefer normal permission modes for anything that touches production.
 
+## Answering a blocked agent
+
+When Herdr reports an agent as `blocked` (a tool approval, a question, or Claude Code's "Do you trust this folder?" dialog when it starts in a new folder), a normal prompt is refused and the plugin shows you the prompt instead. Answer it by sending the keys to press:
+
+```
+/herdr reviewer: enter          confirm the option marked with ❯
+/herdr reviewer: down enter     move to the next option, then confirm
+/herdr reviewer: 2              pick option 2 in a numbered menu
+/herdr reviewer: esc            cancel
+```
+
+Accepted keys: a single letter or digit, `enter`, `esc`, `tab`, `shift+tab`, `space`, `backspace`, `up`, `down`, `left`, `right` and `ctrl+<letter>`, up to 8 per answer. Anything else while the agent is blocked (prose, a long prompt) is never turned into keystrokes.
+
+Check which option the `❯` marks before pressing `enter`: the default differs between dialogs (Claude's trust dialog preselects "No, exit" in some folders). Before typing, the plugin asks Herdr again that the same terminal is still blocked; afterwards it waits briefly for Herdr's state. If the agent is still blocked (the cursor moved, or a second question came up), the reply shows the new screen. If it is ready, the reply says so. If it went back to work, it is watched as usual. Remote machines need `remote.allowSend`, as for prompts.
+
 ## Remote machines
 
 Herdr itself can reach agents on a machine other than the one running
@@ -169,9 +184,9 @@ Telegram / WebChat ──► OpenClaw Gateway ──(in-process)──► opencl
 ```
 
 1. `/herdr …` is parsed into a small command; the target is resolved against a fresh `agent.list`, joined with `tab.list` for tab labels.
-2. Prompts go through `agent.prompt`. Herdr refuses with `agent_blocked` if the agent is at a prompt, before any input is sent.
+2. Prompts go through `agent.prompt`. Herdr refuses with `agent_blocked` if the agent is at a prompt, before any input is sent. Answers to a blocked agent go through `agent.send_keys` instead (see [Answering a blocked agent](#answering-a-blocked-agent)).
 3. A watch record is stored and a `pane.agent_status_changed` subscription is opened for that pane.
-4. On `idle | done | blocked` the plugin confirms with `agent.get` (same occupant, `state_change_seq` advanced), reads the last lines, stores a pending delivery, queues the event as durable context in the originating session and runs one heartbeat turn there right away (`runHeartbeatOnce`), which relays the message to the session's channel. A skipped or failed turn is retried until the watch deadline.
+4. On `idle | done | blocked` the plugin confirms with `agent.get` (same occupant, `state_change_seq` advanced), reads the last lines, stores a pending delivery, wakes the originating session with one `runtime.system.enqueueSessionEvent` carrying the message (OpenClaw 2026.12+), which relays it to the session's channel. Hosts older than 2026.12 still get the previous path: durable context through `enqueueNextTurnInjection` plus one `runHeartbeatOnce` turn. A refused or skipped delivery is retried until the watch deadline.
 5. Several chats may watch the same pane; each gets its own notification and `unwatch` only removes the caller's watch.
 6. A `@server` target talks to that machine's socket the same way, except the JSON lines travel over `ssh <target> socat - UNIX-CONNECT:<sock>` instead of the local socket. SSH's own `ControlMaster` multiplexing keeps one authenticated session per machine warm, so only the first call pays for a fresh handshake — measured ≈0.6 s per request there afterwards, against 6–12 s through Herdr's own `herdr --machine`.
 

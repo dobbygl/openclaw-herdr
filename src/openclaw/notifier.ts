@@ -38,7 +38,12 @@ export class DeliverySkippedError extends Error {
 
 /**
  * Delivers a watch result back to the OpenClaw session that asked for it.
- * Two steps, in this order:
+ *
+ * On OpenClaw 2026.12 and later the host removed the heartbeat wake helpers;
+ * there a single `runtime.system.enqueueSessionEvent` both carries the text
+ * and starts the turn (see `#sessionEvent`). Older hosts take the path below.
+ *
+ * Legacy hosts, in this order:
  *  1. `enqueueNextTurnInjection` stores the text as durable context in that
  *     session. It is idempotent per key, and the key carries the watch's
  *     per-event sequence so two legitimate `blocked` events for the same watch
@@ -81,6 +86,11 @@ export class OpenClawNotifier implements Notifier {
     const seq = (watch as NotifiableWatch).notificationSeq ?? 0;
     const idempotencyKey = `herdr:${watch.id}:${status}:${seq}`;
 
+    if (this.api.runtime?.system?.enqueueSessionEvent) {
+      await this.#sessionEvent(watch, status, text, idempotencyKey);
+      return;
+    }
+
     const injection = await this.api.session.workflow.enqueueNextTurnInjection({
       sessionKey: watch.sessionKey,
       ...(watch.agentId ? { agentId: watch.agentId } : {}),
@@ -100,6 +110,41 @@ export class OpenClawNotifier implements Notifier {
 
     this.#queueSystemEvent(watch, status, text, idempotencyKey);
     await this.#runTurn(watch, status);
+  }
+
+  /**
+   * OpenClaw 2026.12+: one session event carries the text and starts the turn
+   * through the session's ordinary queue. Admission (`accepted`) is the
+   * delivery point; a refusal throws so the watcher retries. The turn's own
+   * outcome is only logged: it belongs to the agent, not to this watch.
+   */
+  async #sessionEvent(watch: WatchRecord, status: SettledStatus, text: string, contextKey: string): Promise<void> {
+    const enqueue = this.api.runtime?.system?.enqueueSessionEvent;
+    if (!enqueue) throw new Error("herdr: enqueueSessionEvent disappeared");
+    const agentId = watch.agentId ?? agentIdFromSessionKey(watch.sessionKey);
+    if (!agentId) {
+      throw new Error(`herdr: cannot wake ${watch.sessionKey} for ${watch.paneId}: no agent id in the watch or the session key`);
+    }
+    this.api.logger.info?.(`herdr: waking ${watch.sessionKey} for ${status} ${watch.paneId}`);
+    let receipt;
+    try {
+      receipt = enqueue([RELAY_HEADER, text].join("\n"), { agentId, sessionKey: watch.sessionKey, contextKey });
+    } catch (error) {
+      throw new Error(`herdr: session event for ${watch.paneId} was refused: ${describe(error)}`);
+    }
+    const admission = await receipt.accepted;
+    if (!admission.ok) {
+      throw new Error(`herdr: session event for ${watch.paneId} was not accepted: ${admission.error}`);
+    }
+    this.api.logger.info?.(`herdr: delivered ${status} for ${watch.paneId} → ${watch.sessionKey} (${receipt.id})`);
+    receipt.settled.then(
+      (outcome) => {
+        if (outcome.status !== "completed") {
+          this.api.logger.warn?.(`herdr: turn for ${status} ${watch.paneId} ${outcome.status}: ${outcome.error ?? "no detail"}`);
+        }
+      },
+      (error: unknown) => this.api.logger.warn?.(`herdr: turn for ${status} ${watch.paneId} failed: ${describe(error)}`),
+    );
   }
 
   /** Best effort: the injection already carries the text durably. */
@@ -145,6 +190,12 @@ export class OpenClawNotifier implements Notifier {
     }
     throw new Error(`herdr: heartbeat turn for ${watch.paneId} failed: ${result.reason}`);
   }
+}
+
+/** `agent:<id>:…` is OpenClaw's canonical session key shape. */
+export function agentIdFromSessionKey(sessionKey: string): string | undefined {
+  const match = /^agent:([^:]+):/u.exec(sessionKey);
+  return match?.[1];
 }
 
 function describe(error: unknown): string {
