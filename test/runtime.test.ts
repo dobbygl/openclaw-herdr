@@ -91,6 +91,213 @@ afterEach(async () => {
 });
 
 describe("HerdrRuntime commands", () => {
+  it("synchronizes a single-pane header on request and refuses a shared tab before writing", async () => {
+    let current = { ...agents[0]!, name: "reviewer" };
+    let tab = { tab_id: current.tab_id, workspace_id: current.workspace_id, label: "old-header", pane_count: 1 };
+    let writes = 0;
+    const client = fakeClient({
+      listAgents: async () => [current],
+      listTabs: async () => [tab],
+      getAgent: async () => current,
+      renameAgent: async (_target: string, name: string) => { writes++; current = { ...current, name }; },
+      renameTab: async (_id: string, label: string) => { writes++; tab = { ...tab, label }; },
+    });
+    const { runtime } = await makeRuntime(client);
+    expect(await runtime.renameAgent(current.pane_id, "reviewer", true)).toContain("Tab header updated too");
+    expect(tab.label).toBe("reviewer");
+    expect(writes).toBe(1);
+    tab = { ...tab, pane_count: 2 };
+    const refused = await runtime.renameAgent(current.pane_id, "builder", true);
+    expect(refused).toContain("Nothing renamed");
+    expect(refused).toContain("2 panes");
+    expect(writes).toBe(1);
+  });
+
+  it("does not claim a header was synchronized when the server leaves it unchanged", async () => {
+    const current = { ...agents[0]!, name: "reviewer" };
+    const client = fakeClient({
+      listAgents: async () => [current],
+      listTabs: async () => [{ tab_id: current.tab_id, workspace_id: current.workspace_id, label: "old-header", pane_count: 1 }],
+      getAgent: async () => current,
+      renameTab: async () => {},
+    });
+    const { runtime } = await makeRuntime(client);
+    const out = await runtime.renameAgent(current.pane_id, "reviewer", true);
+    expect(out).toContain("already called **reviewer**");
+    expect(out).toContain("still shows old-header");
+  });
+
+  it("renames and verifies a live occupant without prompting, and is idempotent", async () => {
+    let current = { ...agents[0]! };
+    let writes = 0;
+    const client = fakeClient({
+      listAgents: async () => [current],
+      getAgent: async () => current,
+      renameAgent: async (_target: string, name: string) => { writes++; current = { ...current, name }; },
+    });
+    const { runtime } = await makeRuntime(client);
+    expect(await runtime.renameAgent("w6:p1", "reviewer")).toContain("Renamed **w6:p1** to **reviewer**");
+    expect(await runtime.renameAgent("w6:p1", "reviewer")).toContain("Renamed");
+    expect(writes).toBe(1);
+    expect(client.prompts).toEqual([]);
+  });
+
+  it("refuses names that would shadow another live agent's selector, and invalid names", async () => {
+    let writes = 0;
+    const client = fakeClient({
+      listAgents: async () => [
+        agents[0]!,
+        { ...agents[0]!, pane_id: "w6:p2", terminal_id: "term_2", agent: "codex", name: "reviewer" },
+        { ...agents[0]!, pane_id: "w6:p3", terminal_id: "term_3", agent: null, name: "stale" },
+      ],
+      renameAgent: async () => { writes++; },
+    });
+    const { runtime } = await makeRuntime(client);
+    expect(await runtime.renameAgent("w6:p1", "reviewer")).toContain("already identifies w6:p2");
+    expect(await runtime.renameAgent("w6:p1", "codex")).toContain("already identifies w6:p2");
+    expect(await runtime.renameAgent("w6:p1", "term_2")).toContain("already identifies w6:p2");
+    expect(await runtime.renameAgent("w6:p1", "bad name")).toContain("Invalid name");
+    expect(writes).toBe(0);
+    // A dead row's leftover name does not block it.
+    expect(await runtime.renameAgent("w6:p1", "stale")).not.toContain("already identifies");
+    expect(writes).toBe(1);
+  });
+
+  it("refuses a replaced occupant and does not claim an unverified rename", async () => {
+    let writes = 0;
+    const client = fakeClient({
+      getAgent: async () => ({ ...agents[0]!, terminal_id: "replacement" }),
+      renameAgent: async () => { writes++; },
+    });
+    const { runtime } = await makeRuntime(client);
+    expect(await runtime.renameAgent("w6:p1", "reviewer")).toContain("changed hands");
+    expect(writes).toBe(0);
+    client.getAgent = async () => agents[0]!;
+    expect(await runtime.renameAgent("w6:p1", "reviewer")).toContain("does not report reviewer");
+    expect(writes).toBe(1);
+  });
+
+  it("renames the agent on a Herdr without tab.list, and refuses only an explicit header sync", async () => {
+    let current = { ...agents[0]! };
+    let writes = 0;
+    const client = fakeClient({
+      listAgents: async () => [current],
+      listTabs: async () => {
+        throw new HerdrRequestError({ code: "invalid_request", message: "unknown variant `tab.list`, expected one of ..." });
+      },
+      getAgent: async () => current,
+      renameAgent: async (_target: string, name: string) => { writes++; current = { ...current, name }; },
+    });
+    const { runtime } = await makeRuntime(client);
+    const refused = await runtime.renameAgent("w6:p1", "reviewer", true);
+    expect(refused).toContain("cannot list tabs");
+    expect(writes).toBe(0);
+    const out = await runtime.renameAgent("w6:p1", "reviewer");
+    expect(out).toContain("Renamed **w6:p1** to **reviewer**");
+    expect(out).toContain("Tab header left as is: this Herdr cannot list tabs");
+    expect(writes).toBe(1);
+  });
+
+  it("counts panes with pane.list when tab.list leaves pane_count out", async () => {
+    let current = { ...agents[0]! };
+    let tab: { tab_id: string; workspace_id: string; label: string; number?: number } = { tab_id: current.tab_id, workspace_id: current.workspace_id, label: "1", number: 1 };
+    const client = fakeClient({
+      listAgents: async () => [current],
+      listTabs: async () => [tab],
+      listPanes: async () => [{ pane_id: current.pane_id, workspace_id: current.workspace_id, tab_id: current.tab_id }],
+      getAgent: async () => current,
+      renameAgent: async (_target: string, name: string) => { current = { ...current, name }; },
+      renameTab: async (_id: string, label: string) => { tab = { ...tab, label }; },
+    });
+    const { runtime } = await makeRuntime(client);
+    expect(await runtime.renameAgent("w6:p1", "reviewer")).toContain("Tab header updated too");
+    expect(tab.label).toBe("reviewer");
+  });
+
+  it("keeps an operator's tab label by default and replaces it only with syncTab=true", async () => {
+    let current = { ...agents[0]!, name: "builder" };
+    let tab = { tab_id: current.tab_id, workspace_id: current.workspace_id, label: "sample#reviewer", number: 1, pane_count: 1 };
+    let tabWrites = 0;
+    const client = fakeClient({
+      listAgents: async () => [current],
+      listTabs: async () => [tab],
+      getAgent: async () => current,
+      renameAgent: async (_target: string, name: string) => { current = { ...current, name }; },
+      renameTab: async (_id: string, label: string) => { tabWrites++; tab = { ...tab, label }; },
+    });
+    const { runtime } = await makeRuntime(client);
+    const kept = await runtime.renameAgent("w6:p1", "rev2");
+    expect(kept).toContain("Tab header left as is");
+    expect(kept).toContain("sample#reviewer");
+    expect(tabWrites).toBe(0);
+    expect(await runtime.renameAgent("w6:p1", "rev3", true)).toContain("Tab header updated too");
+    expect(tab.label).toBe("rev3");
+    // A header that only mirrored the old agent name follows by default.
+    expect(await runtime.renameAgent("w6:p1", "rev4")).toContain("Tab header updated too");
+    expect(tab.label).toBe("rev4");
+  });
+
+  it("says the agent is already renamed when the header write fails afterwards", async () => {
+    let current = { ...agents[0]! };
+    const tab = { tab_id: current.tab_id, workspace_id: current.workspace_id, label: "1", number: 1, pane_count: 1 };
+    const client = fakeClient({
+      listAgents: async () => [current],
+      listTabs: async () => [tab],
+      getAgent: async () => current,
+      renameAgent: async (_target: string, name: string) => { current = { ...current, name }; },
+      renameTab: async () => {
+        throw new HerdrRequestError({ code: "internal_error", message: "boom" });
+      },
+    });
+    const { runtime } = await makeRuntime(client);
+    const out = await runtime.renameAgent("w6:p1", "reviewer");
+    expect(out).toContain("Renamed **w6:p1** to **reviewer**");
+    expect(out).toContain("already called **reviewer**");
+    expect(out).toContain("boom");
+  });
+
+  it("reads back after a lost connection instead of claiming Herdr was unreachable", async () => {
+    let current = { ...agents[0]! };
+    let applyOnTimeout = true;
+    let getFails = false;
+    let failRead = false;
+    const client = fakeClient({
+      listAgents: async () => [current],
+      getAgent: async () => {
+        if (getFails) throw new HerdrTransportError("socket closed");
+        return current;
+      },
+      renameAgent: async (_target: string, name: string) => {
+        if (applyOnTimeout) current = { ...current, name };
+        getFails = failRead;
+        throw new HerdrTransportError("timed out");
+      },
+    });
+    const { runtime } = await makeRuntime(client);
+    expect(await runtime.renameAgent("w6:p1", "reviewer")).toContain("Renamed **w6:p1** to **reviewer**");
+    applyOnTimeout = false;
+    const notApplied = await runtime.renameAgent("w6:p1", "builder");
+    expect(notApplied).toContain("Nothing renamed");
+    expect(notApplied).toContain("timed out");
+    failRead = true;
+    const uncertain = await runtime.renameAgent("w6:p1", "other");
+    expect(uncertain).toContain("may or may not have applied");
+  });
+
+  it("relabels the pane's active watches with the verified name", async () => {
+    let current = { ...agents[0]!, name: "builder" };
+    const client = fakeClient({
+      listAgents: async () => [current],
+      getAgent: async () => current,
+      renameAgent: async (_target: string, name: string) => { current = { ...current, name }; },
+    });
+    const { runtime } = await makeRuntime(client);
+    await runtime.send("w6:p1", "run the tests", { sessionKey: "agent:main:s1" });
+    await runtime.renameAgent("w6:p1", "reviewer");
+    const file = JSON.parse(await fs.readFile(path.join(started.at(-1)!.dir, "watches.json"), "utf8"));
+    expect(file.watches.map((w: { agentLabel: string }) => w.agentLabel)).toEqual(["reviewer"]);
+  });
+
   it("lists agents", async () => {
     const { runtime } = await makeRuntime();
     const out = await runtime.handleCommand("list", {});

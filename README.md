@@ -27,9 +27,11 @@ It replaces screen scraping with Herdr's own agent lifecycle API, so it does not
 - **Get woken up** — one event subscription per watched pane; you receive a message when the agent goes idle, finishes, blocks on a question, or exits. No polling.
 - **Never guess** — targets must resolve to exactly one live agent. Ambiguity and Herdr's `unknown` state are reported, not papered over.
 - **Blocked-aware** — if the agent is waiting at an approval, a trust dialog or a question, the plugin shows you the prompt instead of typing over it, and you answer it with key presses from chat (see [Answering a blocked agent](#answering-a-blocked-agent)).
-- **Agent tools too** — `herdr_list`, `herdr_send`, `herdr_read`, `herdr_watch` and `herdr_status` let the OpenClaw agent orchestrate panes on its own.
+- **Agent tools too** — `herdr_list`, `herdr_send`, `herdr_read`, `herdr_watch`, `herdr_status` and `herdr_rename` let the OpenClaw agent orchestrate panes on its own.
 - **Survives restarts** — watches live in a small JSON file and are re-subscribed when the Gateway comes back.
 - **Zero runtime dependencies** beyond `typebox`; talks to the local Herdr over its Unix socket, and to remote Herdr machines over SSH stdio (see [Remote machines](#remote-machines)).
+
+`herdr_rename` takes `target`, `name` and an optional `syncTab`. It changes the live agent's name without restarting it and respects `remote.allowSend`; the new name is the one `herdr_list` shows first. Names must match `[a-z][a-z0-9_-]{0,31}` and are refused, before anything is written, when they equal another live agent's name, tab label, terminal id or kind, since that would make a selector point somewhere else. The tab header follows by default only on a single-pane tab whose header is the tab number or mirrored the old name; an operator label such as `sample#reviewer` is kept and the reply says so. `syncTab=true` makes the header mandatory (refused up front when Herdr cannot list tabs, the tab is shared or its pane count is unknown) and replaces an operator label; `syncTab=false` never touches it. Every write is read back. If the header fails after the agent was renamed, the reply says the agent already carries the new name; if the connection drops mid-rename, the plugin asks Herdr again and reports applied, not applied or uncertain. Active watches on the pane switch to the new name. Renaming a mailbox identity does not rename Herdr automatically: the coordinator must call this tool and record the verified mapping.
 
 ## Installation
 

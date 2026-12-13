@@ -22,7 +22,8 @@
       "herdr_read",
       "herdr_watch",
       "herdr_start",
-      "herdr_status"
+      "herdr_status",
+      "herdr_rename"
     ]
   },
   "toolMetadata": {
@@ -42,6 +43,9 @@
       "optional": true
     },
     "herdr_start": {
+      "optional": true
+    },
+    "herdr_rename": {
       "optional": true
     }
   },
