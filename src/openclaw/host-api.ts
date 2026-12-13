@@ -64,12 +64,26 @@ export interface HostServiceContext {
   logger: HostLogger;
 }
 
-/** Options and result of `runtime.system.runHeartbeatOnce`, derived from the host. */
-export type HostHeartbeatRunOptions = NonNullable<
-  Parameters<OpenClawPluginApi["runtime"]["system"]["runHeartbeatOnce"]>[0]
->;
-export type HostHeartbeatRunResult = Awaited<ReturnType<OpenClawPluginApi["runtime"]["system"]["runHeartbeatOnce"]>>;
+/**
+ * `runtime.system.runHeartbeatOnce`, as hosts before 2026.12 exposed it. The
+ * SDK no longer declares it, so the shape is kept here, structurally, for the
+ * hosts that still have it.
+ */
+export interface HostHeartbeatRunOptions {
+  reason?: string;
+  sessionKey?: string;
+  agentId?: string;
+  heartbeat?: { target?: string };
+}
+export type HostHeartbeatRunResult =
+  | { status: "ran"; durationMs: number }
+  | { status: "skipped"; reason: string; retryAtMs?: number }
+  | { status: "failed"; reason: string };
 export type HostSystemEventOptions = Parameters<OpenClawPluginApi["runtime"]["system"]["enqueueSystemEvent"]>[1];
+
+/** `runtime.system.enqueueSessionEvent` (OpenClaw 2026.12+): admits one turn in a session now. */
+export type HostSessionEventOptions = Parameters<OpenClawPluginApi["runtime"]["system"]["enqueueSessionEvent"]>[1];
+export type HostSessionEventReceipt = ReturnType<OpenClawPluginApi["runtime"]["system"]["enqueueSessionEvent"]>;
 
 export type HostNextTurnInjection = PluginNextTurnInjection;
 export type HostNextTurnInjectionResult = PluginNextTurnInjectionEnqueueResult;
@@ -102,6 +116,8 @@ export interface HostApi {
    */
   runtime?: {
     system?: {
+      enqueueSessionEvent?: (text: string, options: HostSessionEventOptions) => HostSessionEventReceipt;
+      /** Removed in OpenClaw 2026.12; used only when `enqueueSessionEvent` is absent. */
       runHeartbeatOnce?: (opts?: HostHeartbeatRunOptions) => Promise<HostHeartbeatRunResult>;
       enqueueSystemEvent?: (text: string, options: HostSystemEventOptions) => boolean;
     };

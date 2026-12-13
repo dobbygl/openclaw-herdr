@@ -63,9 +63,14 @@ const EN = {
   trackingOff: "Not watching; use /herdr status to check.",
   trackingFailed:
     "It was delivered, but I could not set up the watch, so I will not be able to tell you when it finishes; use /herdr status.",
-  blockedNotSent: (ref: string) => `${ref} is waiting for input, so I did not send anything.`,
-  blockedAnswerInTerminal:
-    "Read the prompt below and answer it in the terminal (Herdr or Collie); answering from chat is not implemented yet.",
+  blockedNotSent: (ref: string) => `${ref} is waiting for input, so I did not send that text.`,
+  blockedAnswerWithKeys: (ref: string) =>
+    `Answer the prompt below with the keys to press. ❯ marks the selected option: enter confirms it, up/down move first (e.g. /herdr ${ref}: down enter), esc cancels.`,
+  answerSent: (ref: string, keys: string) => `Pressed ${keys} on **${ref}**.`,
+  answerReady: (ref: string) => `${ref} is ready for a prompt now.`,
+  stillWaiting: (ref: string) => `${ref} is still waiting; this is what it shows now:`,
+  answerTargetChanged: (ref: string) =>
+    `${ref} changed before I could answer, so I pressed nothing. Check it with /herdr read ${ref}.`,
   sendUnconfirmed: (ref: string, reason: string) => `I could not confirm the send to **${ref}**: ${reason}.`,
   sendMaybeDeliveredWatching:
     "The prompt may have been delivered; I am still watching, so check /herdr status before resending.",
@@ -106,9 +111,9 @@ const EN = {
         return `Herdr: ${who} finished.`;
     }
   },
-  blockedAnswerHint: "Answer it in the terminal (Herdr or Collie): I cannot answer a prompt for you while the agent is blocked.",
-  blockedReadHint: (ref: string) =>
-    `/herdr read ${ref} shows the prompt again. Answering from chat is not implemented yet.`,
+  blockedAnswerHint: (ref: string) =>
+    `Answer with the keys to press: ❯ marks the selected option, enter confirms it, up/down move first (e.g. /herdr ${ref}: down enter), esc cancels.`,
+  blockedReadHint: (ref: string) => `/herdr read ${ref} shows the prompt again.`,
 
   // ---- starting agents ----
   startNameTaken: (ref: string, kind: string, pane: string) =>
@@ -122,7 +127,7 @@ const EN = {
     `Herdr could not start ${kind} as ${name}: ${message} (${code}).`,
 
   // ---- failures ----
-  agentBlocked: "The agent is waiting at a prompt; answer it first (see /herdr read).",
+  agentBlocked: "The agent is waiting at a prompt; answer it with keys first (see /herdr read).",
   herdrRefused: (message: string, code: string) => `Herdr refused: ${message} (${code}).`,
   pluginError: (message: string) => `Herdr plugin error: ${message}`,
 
@@ -231,9 +236,14 @@ const ES: Messages = {
   trackingWatching: "Te aviso cuando termine o necesite algo.",
   trackingOff: "Sin vigilancia; consulta con /herdr status.",
   trackingFailed: "Se entregó, pero no pude activar la vigilancia, así que no podré avisarte cuando termine; usa /herdr status.",
-  blockedNotSent: (ref) => `${ref} está esperando una respuesta, así que no envié nada.`,
-  blockedAnswerInTerminal:
-    "Lee la pregunta de abajo y respóndela en el terminal (Herdr o Collie); responder desde el chat aún no está implementado.",
+  blockedNotSent: (ref) => `${ref} está esperando una respuesta, así que no envié ese texto.`,
+  blockedAnswerWithKeys: (ref) =>
+    `Responde a la pregunta de abajo con las teclas que hay que pulsar. ❯ marca la opción seleccionada: enter la confirma, up/down mueven antes (p. ej. /herdr ${ref}: down enter), esc cancela.`,
+  answerSent: (ref, keys) => `Pulsé ${keys} en **${ref}**.`,
+  answerReady: (ref) => `${ref} ya está listo para recibir un prompt.`,
+  stillWaiting: (ref) => `${ref} sigue esperando; esto es lo que muestra ahora:`,
+  answerTargetChanged: (ref) =>
+    `${ref} cambió antes de que pudiera responder, así que no pulsé nada. Revísalo con /herdr read ${ref}.`,
   sendUnconfirmed: (ref, reason) => `No pude confirmar el envío a **${ref}**: ${reason}.`,
   sendMaybeDeliveredWatching: "Puede que se haya entregado; sigo vigilando, así que revisa /herdr status antes de reenviar.",
   sendMaybeDelivered: "Puede que se haya entregado; revisa /herdr status antes de reenviar.",
@@ -270,8 +280,9 @@ const ES: Messages = {
         return `Herdr: ${who} ha terminado.`;
     }
   },
-  blockedAnswerHint: "Respóndelo en el terminal (Herdr o Collie): no puedo responder por ti mientras el agente está bloqueado.",
-  blockedReadHint: (ref) => `/herdr read ${ref} vuelve a mostrar la pregunta. Responder desde el chat aún no está implementado.`,
+  blockedAnswerHint: (ref) =>
+    `Responde con las teclas que hay que pulsar: ❯ marca la opción seleccionada, enter la confirma, up/down mueven antes (p. ej. /herdr ${ref}: down enter), esc cancela.`,
+  blockedReadHint: (ref) => `/herdr read ${ref} vuelve a mostrar la pregunta.`,
 
   startNameTaken: (ref, kind, pane) => `${ref} ya ejecuta ${kind} en **${pane}**; elige otro nombre.`,
   startNoPane: (ref) => `No existe el panel ${ref}.`,
@@ -280,7 +291,7 @@ const ES: Messages = {
   startSendHint: (target) => `Envíale trabajo con /herdr ${target}: <prompt>.`,
   startRefused: (kind, name, message, code) => `Herdr no pudo arrancar ${kind} como ${name}: ${message} (${code}).`,
 
-  agentBlocked: "El agente está esperando una respuesta; contéstala primero (ver /herdr read).",
+  agentBlocked: "El agente está esperando una respuesta; contéstala primero con teclas (ver /herdr read).",
   herdrRefused: (message, code) => `Herdr rechazó la petición: ${message} (${code}).`,
   pluginError: (message) => `Error del plugin Herdr: ${message}`,
 

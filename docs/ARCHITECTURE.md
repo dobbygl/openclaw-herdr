@@ -45,14 +45,14 @@ sides speak the exact same newline-delimited JSON protocol.
 | `src/openclaw/runtime.ts` | Orchestrates the above for both surfaces; resolves `selector[@server]` targets against the right server. |
 | `src/openclaw/commands.ts` | Registers `/herdr`. |
 | `src/openclaw/tools.ts` | Registers `herdr_list`, `herdr_send`, `herdr_read`, `herdr_watch`, `herdr_status`. |
-| `src/openclaw/notifier.ts` | Delivers a watch result to the originating session (`enqueueNextTurnInjection` + `requestHeartbeat`). |
+| `src/openclaw/notifier.ts` | Delivers a watch result to the originating session (`enqueueSessionEvent` on OpenClaw 2026.12+; `enqueueNextTurnInjection` + `runHeartbeatOnce` on older hosts). |
 | `src/index.ts` | `definePluginEntry` wiring. |
 
 ## Lifecycle of one send
 
 1. User: `/herdr w6:p1: run the tests`.
 2. `parse` → `{send, target:"w6:p1", text}`; `targets` resolves against a fresh `agent.list` enriched with `tab.list` labels.
-3. If the agent is `blocked`, refuse and show the pane tail.
+3. If the agent is `blocked`, refuse prose and show the pane tail; a short key sequence is sent with `agent.send_keys` after re-checking the occupant.
 4. Store a `WatchRecord` (`serverId`, pane, session key, deadline,
    `state_change_seq`, `terminal_id`) and open — and confirm — the
    subscription for that pane *before* `agent.prompt`, so a fast agent cannot

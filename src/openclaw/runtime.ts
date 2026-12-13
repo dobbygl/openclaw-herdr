@@ -19,6 +19,7 @@ import {
 } from "../core/parse.js";
 import { LOCAL_SERVER_ID, ServerRegistry, shortReason, type ServerDescription } from "../core/servers.js";
 import { listLabelledAgents } from "../core/labels.js";
+import { parseAnswerKeys } from "../core/keys.js";
 import { resolveTarget } from "../core/targets.js";
 import { messages, type Messages } from "../core/i18n.js";
 import { WatchStore, type WatchRecord } from "../core/watch-store.js";
@@ -257,10 +258,12 @@ export class HerdrRuntime {
     const refusal = this.#refuseSend(server, ref);
     if (refusal) return refusal;
     if (agent.agent_status === "blocked") {
+      const keys = parseAnswerKeys(text);
+      if (keys) return this.#answerBlocked(located.target, keys, caller, watch);
       const tail = await this.#safeRead(client, agent.pane_id, 20);
       return [
         m.blockedNotSent(ref),
-        m.blockedAnswerInTerminal,
+        m.blockedAnswerWithKeys(ref),
         tail ? "```\n" + compactPaneText(m, tail, { maxLines: 20 }) + "\n```" : "",
       ].join("\n");
     }
@@ -582,6 +585,101 @@ export class HerdrRuntime {
       // refusing must not put the machine's other watches into backoff.
       if (!server.isLocal && error instanceof HerdrTransportError) registry.reportFailure(server.id, reason);
       return { ...base, down: reason };
+    }
+  }
+
+  /**
+   * Answers an approval or question UI with key presses. The occupant is asked
+   * again right before typing: keys meant for one menu must not land in another
+   * terminal, nor in an agent that has meanwhile left the prompt. Afterwards the
+   * pane is watched like a normal send, so a follow-up prompt or the end of the
+   * task is reported back.
+   */
+  async #answerBlocked(
+    target: LocatedTarget,
+    keys: string[],
+    caller: Caller,
+    watch: boolean,
+  ): Promise<string> {
+    const { agent, client, server, ref } = target;
+    const m = this.messages;
+    const shown = keys.join(" ");
+    let current: AgentInfo;
+    try {
+      current = await client.getAgent(agent.pane_id);
+    } catch (error) {
+      return m.nothingSent(ref, describeFailure(m, error));
+    }
+    if (current.terminal_id !== agent.terminal_id || current.agent_status !== "blocked") {
+      return m.answerTargetChanged(ref);
+    }
+    try {
+      await client.sendKeys(agent.pane_id, keys);
+    } catch (error) {
+      if (error instanceof HerdrTransportError) {
+        return [m.sendUnconfirmed(ref, error.message), m.sendMaybeDelivered].join("\n");
+      }
+      return m.nothingSent(ref, describeFailure(m, error));
+    }
+    const lines = [m.answerSent(ref, shown)];
+    const after = await this.#settleAfterKeys(client, current);
+    if (!after) return [...lines, m.sendMaybeDelivered].join("\n");
+    if (after.terminal_id !== current.terminal_id) return [...lines, m.answerTargetChanged(ref)].join("\n");
+    if (after.agent_status === "blocked") {
+      // Still at a prompt (the cursor moved, or the next question came up):
+      // show it now instead of a watch notification about a screen that is
+      // already being answered.
+      const tail = await this.#safeRead(client, agent.pane_id, 20);
+      return [
+        ...lines,
+        m.stillWaiting(ref),
+        tail ? "```\n" + compactPaneText(m, tail, { maxLines: 20 }) + "\n```" : "",
+      ].join("\n");
+    }
+    // A trust dialog or a cancelled question leaves the agent ready: there is
+    // nothing to wait for, and a watch would only expire later.
+    if (after.agent_status === "idle" || after.agent_status === "done") {
+      return [...lines, m.answerReady(ref)].join("\n");
+    }
+    const watcher = this.#watcher;
+    if (!watch || !caller.sessionKey || !watcher) return [...lines, m.trackingOff].join("\n");
+    try {
+      const record = await watcher.watch({
+        agent: after,
+        serverId: server.id,
+        sessionKey: caller.sessionKey,
+        ...(caller.agentId ? { agentId: caller.agentId } : {}),
+        promptPreview: shown,
+        timeoutMinutes: this.config.watchTimeoutMinutes,
+        language: this.config.language,
+      });
+      await watcher.reconcile(record.id, "post-prompt");
+      lines.push(m.trackingWatching);
+    } catch (error) {
+      this.#logger.error?.(`herdr: could not start the watch for ${ref}: ${describeError(error)}`);
+      lines.push(m.trackingFailed);
+    }
+    return lines.join("\n");
+  }
+
+  /**
+   * How long an answer gets to move the agent off its prompt before the reply
+   * reports it as still waiting. Herdr's own state, polled: never the screen.
+   */
+  answerSettleMs = 2_000;
+
+  async #settleAfterKeys(client: HerdrClient, before: AgentInfo): Promise<AgentInfo | undefined> {
+    const deadline = Date.now() + this.answerSettleMs;
+    let latest: AgentInfo | undefined;
+    for (;;) {
+      try {
+        latest = await client.getAgent(before.pane_id);
+      } catch {
+        return latest;
+      }
+      const moved = latest.agent_status !== "blocked" || latest.state_change_seq !== before.state_change_seq;
+      if (moved || latest.terminal_id !== before.terminal_id || Date.now() >= deadline) return latest;
+      await new Promise((resolve) => setTimeout(resolve, 150));
     }
   }
 
