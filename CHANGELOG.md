@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `herdr_rename` renames a live agent in place, read back with `agent.get`, and updates its tab header when that is safe: one pane (counted with `pane.list` when `tab.list` omits `pane_count`) and no operator label, unless `syncTab=true` asks to replace it. Works on a Herdr without `tab.list`. Names that equal another live agent's name, tab label, terminal id or kind are refused before any write. A header failure after the rename says the agent already has the new name, a dropped connection is read back and reported as applied, not applied or uncertain, and active watches take the new name. Declared in the manifest's `contracts.tools`, as OpenClaw 2026.12 requires.
 - Answer a blocked agent from chat: while Herdr reports `blocked` (approvals, questions, Claude Code's folder trust dialog), `/herdr <target>: <keys>` and `herdr_send` press keys through `agent.send_keys` (`enter`, `down enter`, `2`, `esc`, …). Prose is still refused and the prompt is shown with the selected option. The occupant is rechecked before typing; afterwards the reply shows the screen if the agent is still blocked, says it is ready if it went idle, or watches it if it went back to work. `remote.allowSend` applies.
 - OpenClaw 2026.12: notifications wake the session through `runtime.system.enqueueSessionEvent`, because the host removed `runHeartbeatOnce`. Before this change, hosts on 2026.12 queued the event but never woke the session. Older hosts keep the injection-and-heartbeat path. Developed and type-checked against `openclaw@2026.12.10`.
 

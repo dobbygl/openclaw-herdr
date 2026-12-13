@@ -71,6 +71,29 @@ const EN = {
   stillWaiting: (ref: string) => `${ref} is still waiting; this is what it shows now:`,
   answerTargetChanged: (ref: string) =>
     `${ref} changed before I could answer, so I pressed nothing. Check it with /herdr read ${ref}.`,
+  renameInvalidName: "Invalid name: use a lowercase letter followed by up to 31 of a-z, 0-9, _ or -.",
+  renameNameInUse: (name: string, owner: string) =>
+    `Nothing renamed: ${name} already identifies ${owner}, so selectors would become ambiguous.`,
+  renameOccupantChanged: (ref: string) => `Nothing renamed: ${ref} changed hands. Check it with /herdr list.`,
+  renameNotApplied: (ref: string, why: string) => `Nothing renamed on ${ref}. ${why}`,
+  renameHeaderRefused: (why: string) =>
+    `Nothing renamed: I cannot update the tab header (${why}). Pass syncTab=false to rename only the agent.`,
+  renameDone: (ref: string, name: string) => `Renamed **${ref}** to **${name}** (same pane and terminal, checked).`,
+  renameHeaderSynced: "Tab header updated too.",
+  renameHeaderKept: (why: string) => `Tab header left as is: ${why}.`,
+  renameHeaderFailed: (name: string, why: string) =>
+    `The agent is already called **${name}**, but the tab header did not change: ${why}. Use ${name} from now on; check the pane before retrying.`,
+  renameUnverified: (ref: string, name: string) =>
+    `Herdr does not report ${name} on ${ref} after the rename. Check /herdr list before retrying.`,
+  renameUncertain: (ref: string, name: string, reason: string) =>
+    `I lost Herdr while renaming ${ref} to ${name} (${reason}); it may or may not have applied. Check /herdr list before retrying.`,
+  headerNoTabList: "this Herdr cannot list tabs",
+  headerTabMissing: "Herdr does not list the agent's tab",
+  headerTabShared: (count: number) => `the tab has ${count} panes`,
+  headerPaneCountUnknown: "Herdr does not say how many panes the tab has",
+  headerOperatorLabel: (label: string) => `it carries the label ${label}; pass syncTab=true to replace it`,
+  headerTabChanged: "the agent moved to another tab or the tab changed",
+  headerStillShows: (label: string) => `Herdr still shows ${label}`,
   sendUnconfirmed: (ref: string, reason: string) => `I could not confirm the send to **${ref}**: ${reason}.`,
   sendMaybeDeliveredWatching:
     "The prompt may have been delivered; I am still watching, so check /herdr status before resending.",
@@ -244,6 +267,29 @@ const ES: Messages = {
   stillWaiting: (ref) => `${ref} sigue esperando; esto es lo que muestra ahora:`,
   answerTargetChanged: (ref) =>
     `${ref} cambió antes de que pudiera responder, así que no pulsé nada. Revísalo con /herdr read ${ref}.`,
+  renameInvalidName: "Nombre no válido: usa una letra minúscula seguida de hasta 31 caracteres a-z, 0-9, _ o -.",
+  renameNameInUse: (name, owner) =>
+    `No renombré nada: ${name} ya identifica a ${owner}, y los selectores quedarían ambiguos.`,
+  renameOccupantChanged: (ref) => `No renombré nada: ${ref} cambió de ocupante. Revísalo con /herdr list.`,
+  renameNotApplied: (ref, why) => `No renombré nada en ${ref}. ${why}`,
+  renameHeaderRefused: (why) =>
+    `No renombré nada: no puedo cambiar la cabecera de la pestaña (${why}). Pasa syncTab=false para renombrar solo el agente.`,
+  renameDone: (ref, name) => `Renombré **${ref}** a **${name}** (mismo panel y terminal, comprobado).`,
+  renameHeaderSynced: "También cambié la cabecera de la pestaña.",
+  renameHeaderKept: (why) => `Dejé la cabecera de la pestaña como estaba: ${why}.`,
+  renameHeaderFailed: (name, why) =>
+    `El agente ya se llama **${name}**, pero la cabecera de la pestaña no cambió: ${why}. Usa ${name} a partir de ahora y revisa el panel antes de reintentar.`,
+  renameUnverified: (ref, name) =>
+    `Herdr no muestra ${name} en ${ref} después del rename. Revisa /herdr list antes de reintentar.`,
+  renameUncertain: (ref, name, reason) =>
+    `Perdí la conexión con Herdr al renombrar ${ref} a ${name} (${reason}); puede que se haya aplicado o no. Revisa /herdr list antes de reintentar.`,
+  headerNoTabList: "este Herdr no puede listar pestañas",
+  headerTabMissing: "Herdr no lista la pestaña del agente",
+  headerTabShared: (count) => `la pestaña tiene ${count} paneles`,
+  headerPaneCountUnknown: "Herdr no dice cuántos paneles tiene la pestaña",
+  headerOperatorLabel: (label) => `tiene la etiqueta ${label}; pasa syncTab=true para sustituirla`,
+  headerTabChanged: "el agente cambió de pestaña o la pestaña cambió",
+  headerStillShows: (label) => `Herdr sigue mostrando ${label}`,
   sendUnconfirmed: (ref, reason) => `No pude confirmar el envío a **${ref}**: ${reason}.`,
   sendMaybeDeliveredWatching: "Puede que se haya entregado; sigo vigilando, así que revisa /herdr status antes de reenviar.",
   sendMaybeDelivered: "Puede que se haya entregado; revisa /herdr status antes de reenviar.",

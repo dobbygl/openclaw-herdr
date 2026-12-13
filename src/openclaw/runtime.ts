@@ -1,5 +1,5 @@
-import { HerdrClient, HerdrRequestError, HerdrTransportError } from "../herdr/client.js";
-import type { AgentInfo } from "../herdr/types.js";
+import { HerdrClient, HerdrRequestError, HerdrTransportError, isUnknownMethodError } from "../herdr/client.js";
+import type { AgentInfo, TabInfo } from "../herdr/types.js";
 import { compactPaneText } from "../core/compact.js";
 import {
   formatAgentList,
@@ -18,9 +18,9 @@ import {
   type HerdrCommand,
 } from "../core/parse.js";
 import { LOCAL_SERVER_ID, ServerRegistry, shortReason, type ServerDescription } from "../core/servers.js";
-import { listLabelledAgents } from "../core/labels.js";
+import { listLabelledAgents, operatorTabLabel } from "../core/labels.js";
 import { parseAnswerKeys } from "../core/keys.js";
-import { resolveTarget } from "../core/targets.js";
+import { describeCandidates, resolveTarget } from "../core/targets.js";
 import { messages, type Messages } from "../core/i18n.js";
 import { WatchStore, type WatchRecord } from "../core/watch-store.js";
 import { HerdrWatcher, type Notifier } from "../core/watcher.js";
@@ -179,48 +179,180 @@ export class HerdrRuntime {
     );
   }
 
-  /** Optionally synchronize the visible header, only on a single-pane tab. */
-  async renameAgent(target: string, name: string, syncTab = false): Promise<string> {
-    if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) {
-      throw new Error("Invalid Herdr name: use [a-z][a-z0-9_-]{0,31}");
-    }
+  /**
+   * Renames a live agent in place, and its tab header when that is safe.
+   *
+   * `syncTab`: `true` requires the header to follow (refused before any write
+   * when it cannot), `false` never touches it, and undefined (the default)
+   * updates it only on a single-pane tab whose header is not a label the
+   * operator chose. Nothing is written until the name is known not to shadow
+   * another agent's selector. Every write is read back; a lost connection is
+   * reported as uncertain rather than as a failure.
+   */
+  async renameAgent(target: string, name: string, syncTab?: boolean): Promise<string> {
+    const m = this.messages;
+    if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) return m.renameInvalidName;
     const located = await this.#locate(target);
     if (!located.ok) return located.message;
     const { agent, client, server, ref } = located.target;
     const refusal = this.#refuseSend(server, ref);
     if (refusal) return refusal;
-    if (syncTab) {
-      const tab = (await client.listTabs()).find((t) => t.tab_id === agent.tab_id);
-      if (!tab || tab.pane_count !== 1) throw new Error(`Cannot rename shared or unknown tab: ${agent.tab_id}`);
-    }
-    const agents = await listLabelledAgents(client);
-    if (agents.some((a) => a.pane_id !== agent.pane_id &&
-      (a.name?.toLowerCase() === name.toLowerCase() || a.tab_label?.toLowerCase() === name.toLowerCase()))) {
-      throw new Error(`Herdr name already in use: ${name}`);
-    }
-    // Recheck the occupant before changing a name on a long-lived pane.
-    const before = await client.getAgent(agent.pane_id);
-    if (before.terminal_id !== agent.terminal_id || before.agent !== agent.agent) {
-      throw new Error(`Herdr occupant changed: ${ref}`);
-    }
-    if (before.name !== name) await client.renameAgent(agent.pane_id, name);
-    const after = await client.getAgent(agent.pane_id);
-    if (after.pane_id !== agent.pane_id || after.terminal_id !== agent.terminal_id || after.name !== name) {
-      throw new Error(`Herdr rename not verified: ${ref}; inspect before retrying`);
-    }
-    if (syncTab) {
-      const tab = (await client.listTabs()).find((t) => t.tab_id === agent.tab_id);
-      if (!tab || tab.pane_count !== 1 || after.tab_id !== agent.tab_id) {
-        throw new Error(`Herdr tab changed; agent renamed but header not changed: ${ref}`);
+
+    try {
+      const header = syncTab === false ? { sync: false as const } : await this.#headerPlan(client, agent, name, syncTab === true);
+      if (!header.sync && syncTab === true) return m.renameHeaderRefused(header.why ?? "");
+      const owner = await this.#nameOwner(client, agent, name, header.sync ? header.tabs : undefined);
+      if (owner) return m.renameNameInUse(name, owner);
+
+      // Recheck the occupant right before changing a name on a long-lived pane.
+      const before = await client.getAgent(agent.pane_id);
+      if (before.terminal_id !== agent.terminal_id || before.agent !== agent.agent) return m.renameOccupantChanged(ref);
+      if (before.name !== name) {
+        try {
+          await client.renameAgent(agent.pane_id, name);
+        } catch (error) {
+          if (!(error instanceof HerdrTransportError)) return m.renameNotApplied(ref, describeFailure(m, error));
+          this.#reportTransport(server, error);
+          const applied = await this.#nameApplied(client, agent, name);
+          if (applied === undefined) return m.renameUncertain(ref, name, error.message);
+          if (!applied) return m.renameNotApplied(ref, m.cannotReachHerdr(error.message));
+        }
       }
-      if (tab.label !== name) await client.renameTab(tab.tab_id, name);
-      const verified = (await client.listTabs()).find((t) => t.tab_id === tab.tab_id);
-      if (verified?.label !== name || verified.pane_count !== 1) {
-        throw new Error(`Herdr tab rename not verified: ${ref}; inspect before retrying`);
-      }
-      return `${ref}: ${name} (verified; same pane and terminal; tab header synchronized)`;
+      if (!(await this.#nameApplied(client, agent, name))) return m.renameUnverified(ref, name);
+      await this.#relabelWatches(server.id, agent, name);
+
+      const done = m.renameDone(ref, name);
+      if (!header.sync) return header.why ? `${done}\n${m.renameHeaderKept(header.why)}` : done;
+      const headerOutcome = await this.#syncHeader(client, server, agent, name, syncTab === true);
+      return headerOutcome ? `${done}\n${m.renameHeaderFailed(name, headerOutcome)}` : `${done} ${m.renameHeaderSynced}`;
+    } catch (error) {
+      if (error instanceof HerdrTransportError) this.#reportTransport(server, error);
+      throw error;
     }
-    return `${ref}: ${name} (verified; same pane and terminal)`;
+  }
+
+  /**
+   * Whether the tab header can follow the new name, decided before any write.
+   * A missing `tab.list`, a missing pane count or a shared tab mean "no";
+   * in the default mode an operator label is kept as well.
+   */
+  async #headerPlan(
+    client: HerdrClient,
+    agent: AgentInfo,
+    name: string,
+    force: boolean,
+  ): Promise<{ sync: true; tabs: TabInfo[] } | { sync: false; why?: string }> {
+    const m = this.messages;
+    const tabs = await this.#tabsOrUndefined(client);
+    if (!tabs) return { sync: false, why: m.headerNoTabList };
+    const tab = tabs.find((t) => t.tab_id === agent.tab_id);
+    if (!tab) return { sync: false, why: m.headerTabMissing };
+    const panes = await this.#paneCount(client, tab);
+    if (panes === undefined) return { sync: false, why: m.headerPaneCountUnknown };
+    if (panes !== 1) return { sync: false, why: m.headerTabShared(panes) };
+    const label = operatorTabLabel(tab);
+    if (!force && label !== undefined && label !== name && label.toLowerCase() !== agent.name?.toLowerCase()) {
+      return { sync: false, why: m.headerOperatorLabel(label) };
+    }
+    return { sync: true, tabs };
+  }
+
+  async #tabsOrUndefined(client: HerdrClient): Promise<TabInfo[] | undefined> {
+    try {
+      return await client.listTabs();
+    } catch (error) {
+      if (isUnknownMethodError(error, "tab.list")) return undefined;
+      throw error;
+    }
+  }
+
+  /** `pane_count` is optional in `tab.list`; fall back to counting `pane.list` rows. */
+  async #paneCount(client: HerdrClient, tab: TabInfo): Promise<number | undefined> {
+    if (typeof tab.pane_count === "number") return tab.pane_count;
+    try {
+      const panes = await client.listPanes(tab.workspace_id);
+      return panes.filter((pane) => pane.tab_id === tab.tab_id).length || undefined;
+    } catch (error) {
+      if (isUnknownMethodError(error, "pane.list")) return undefined;
+      throw error;
+    }
+  }
+
+  /**
+   * Who `name` would collide with, as `w1:p2 (name)`, or undefined when it is
+   * free. Every selector level `resolveTarget` matches on is checked against
+   * the other live agents, so the new name can neither shadow nor be shadowed;
+   * dead rows are ignored. When the header will follow, other tabs' labels
+   * count too, even tabs without a live agent.
+   */
+  async #nameOwner(client: HerdrClient, agent: AgentInfo, name: string, tabs: TabInfo[] | undefined): Promise<string | undefined> {
+    const wanted = name.toLowerCase();
+    const others = (await listLabelledAgents(client)).filter((a) => a.agent !== null && a.pane_id !== agent.pane_id);
+    for (const other of others) {
+      const values = [other.pane_id, other.terminal_id, other.name, other.tab_label, other.agent];
+      if (values.some((value) => value?.toLowerCase() === wanted)) return describeCandidates([other]);
+    }
+    const labelled = tabs?.find((t) => t.tab_id !== agent.tab_id && operatorTabLabel(t)?.toLowerCase() === wanted);
+    return labelled ? labelled.tab_id : undefined;
+  }
+
+  /** True when the same occupant now carries `name`, false when not, undefined when Herdr cannot say. */
+  async #nameApplied(client: HerdrClient, agent: AgentInfo, name: string): Promise<boolean | undefined> {
+    let after: AgentInfo;
+    try {
+      after = await client.getAgent(agent.pane_id);
+    } catch {
+      return undefined;
+    }
+    return after.pane_id === agent.pane_id && after.terminal_id === agent.terminal_id && after.agent === agent.agent && after.name === name;
+  }
+
+  /** Watches print the label they were created with; keep them in step with the verified name. */
+  async #relabelWatches(serverId: string, agent: AgentInfo, name: string): Promise<void> {
+    const store = this.#store;
+    if (!store) return;
+    try {
+      for (const watch of store.listByPane({ serverId, paneId: agent.pane_id })) {
+        if (watch.terminalId === agent.terminal_id && watch.agentLabel !== name) {
+          await store.update(watch.id, { agentLabel: name });
+        }
+      }
+    } catch (error) {
+      // The rename itself is done; a stale label in a notification is not worth failing it.
+      this.#logger.warn?.(`herdr: could not relabel watches for ${agent.pane_id}: ${describeError(error)}`);
+    }
+  }
+
+  /** Writes the header after the agent rename. Returns why it did not change, or undefined on success. */
+  async #syncHeader(client: HerdrClient, server: ServerDescription, agent: AgentInfo, name: string, force: boolean): Promise<string | undefined> {
+    const m = this.messages;
+    try {
+      const current = await client.getAgent(agent.pane_id);
+      // Planned against the pre-rename agent: its old name is still what a
+      // header that merely mirrored it would show.
+      const plan = await this.#headerPlan(client, agent, name, force);
+      if (current.tab_id !== agent.tab_id || current.terminal_id !== agent.terminal_id) return m.headerTabChanged;
+      if (!plan.sync) return plan.why ?? m.headerTabChanged;
+      const tab = plan.tabs.find((t) => t.tab_id === agent.tab_id);
+      if (tab && tab.label !== name) {
+        try {
+          await client.renameTab(agent.tab_id, name);
+        } catch (error) {
+          if (!(error instanceof HerdrTransportError)) throw error;
+          this.#reportTransport(server, error);
+        }
+      }
+      const verified = (await client.listTabs()).find((t) => t.tab_id === agent.tab_id);
+      if (!verified) return m.headerTabMissing;
+      return verified.label === name ? undefined : m.headerStillShows(verified.label);
+    } catch (error) {
+      if (error instanceof HerdrTransportError) this.#reportTransport(server, error);
+      return describeFailure(m, error);
+    }
+  }
+
+  #reportTransport(server: ServerDescription, error: HerdrTransportError): void {
+    if (!server.isLocal) this.#registry?.reportFailure(server.id, error.message);
   }
 
   async read(target: string, lines: number | undefined): Promise<string> {

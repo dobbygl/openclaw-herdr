@@ -31,11 +31,19 @@ export function registerHerdrTools(api: HostApi, runtime: HerdrRuntime): void {
     () => ({
       name: "herdr_rename",
       label: "Herdr: rename agent",
-      description: "Rename a live agent without restarting it. Also synchronizes its visible tab header by default (refuses shared tabs); syncTab=false explicitly changes only the agent name. Verifies pane, terminal and requested header. Remote machines require remote.allowSend.",
-      parameters: Type.Object({ target: TargetParam, name: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$" }), syncTab: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+      description:
+        "Rename a live agent without restarting it. The name must not match another live agent's name, tab label, terminal id or kind. By default the tab header follows only on a single-pane tab whose header is not an operator label; syncTab=true requires the header to follow (refused before any change when it cannot, and replaces an operator label), syncTab=false never touches it. Reads back pane, terminal and name. If the reply says the outcome is uncertain or the header did not change, check /herdr list before retrying. Remote machines require remote.allowSend.",
+      parameters: Type.Object(
+        {
+          target: TargetParam,
+          name: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$", description: "New agent name: [a-z][a-z0-9_-]{0,31}." }),
+          syncTab: Type.Optional(Type.Boolean({ description: "true: header must follow; false: agent name only; omit: follow when safe." })),
+        },
+        { additionalProperties: false },
+      ),
       execute: (_id, params) => {
         const p = params as { target: string; name: string; syncTab?: boolean };
-        return guarded(runtime, () => runtime.renameAgent(p.target, p.name, p.syncTab ?? true));
+        return guarded(runtime, () => runtime.renameAgent(p.target, p.name, p.syncTab));
       },
     }),
     () => ({
